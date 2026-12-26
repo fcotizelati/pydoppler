@@ -14,7 +14,7 @@ authors = [
   {name = "Juan V. Hernandez Santisteban", email = "jvhs1@st-andrews.ac.uk"}
 ]
 maintainers = [
-  {name = "PyDoppler maintainers", email = "jvhs1@st-andrews.ac.uk"}
+  {name = "Francesco Coti Zelati"}
 ]
 classifiers = [
   # "pydoppler" on PyPI is the original project; PyPI rejects uploads of packages
