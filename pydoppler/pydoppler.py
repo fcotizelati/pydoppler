@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import difflib
 import logging
 import shutil
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Sequence, Union
@@ -434,10 +436,20 @@ class spruit:
         self.max_memory_bytes = 2_000_000_000
         self.fit_diagnostics = None
         self.valid_phase_mask = None
-
+        self._settings = frozenset(name for name in vars(self) if not name.startswith("_"))
 
         if auto_install:
             self.install_assets(self.workdir, force_install)
+
+    def __setattr__(self, name, value):
+        """Set an attribute, warning about likely misspellings such as ``gamma``."""
+        settings = self.__dict__.get("_settings", ())
+        if settings and name not in self.__dict__ and not name.startswith("_"):
+            similar = difflib.get_close_matches(name, settings, n=1, cutoff=0.8)
+            if similar:
+                warnings.warn(f"'{name}' is not a PyDoppler setting and has no effect; "
+                              f"did you mean '{similar[0]}'?", stacklevel=2)
+        super().__setattr__(name, value)
 
     # ------------------------------------------------------------------
     # helper methods
@@ -792,8 +804,10 @@ class spruit:
             independent unless ``flux_covariance`` is also supplied.
         flux_covariance:
             Optional per-spectrum covariance matrices on the loaded wavelength
-            grid. Compact covariance objects returned by :meth:`Foldspec` are
-            also accepted. Overrides inferred native-pixel covariance.
+            grid ``wave``, onto which :meth:`Foldspec` has interpolated the
+            spectra; noise levels of the original pixels do not apply there.
+            Compact covariance objects returned by :meth:`Foldspec` are also
+            accepted. Overrides inferred native-pixel covariance.
         estimate_errors:
             When ``True`` (default) and ``iw==1``, missing/invalid uncertainties
             are estimated from continuum residuals.
@@ -819,7 +833,7 @@ class spruit:
         """
         from .preprocessing import (
             DenseSpectralCovariance, SpectralCovariance, array_digest, covariance_digest,
-            estimate_continuum_sigma,
+            estimate_continuum_sigma, neighbour_correlation,
             subtract_continuum_and_resample,
         )
 
@@ -979,6 +993,13 @@ class spruit:
                 "No spectral samples fall inside the Doppler-map wavelength window "
                 "(lam0 ± delw) after gamma correction."
             )
+        sample = float(np.median(np.diff(rest_wave)))
+        if (rest_wave[0] > self.lam0 - self.delw + sample
+                or rest_wave[-1] < self.lam0 + self.delw - sample):
+            log(logging.WARNING,
+                f"The spectra cover {rest_wave[0]:.1f}-{rest_wave[-1]:.1f} Å in the rest frame, "
+                f"less than the window lam0 ± delw ({self.lam0 - self.delw:.1f}-"
+                f"{self.lam0 + self.delw:.1f} Å). The map uses the covered part.")
         ratios = rest_wave[region] / self.lam0
         velocities = cl * (ratios**2 - 1.) / (ratios**2 + 1.)
         self.vell = np.linspace(velocities[0], velocities[-1], len(velocities))
@@ -1049,6 +1070,8 @@ class spruit:
                         "flux_covariance to retain correlations from previous resampling.")
 
         output_flux, output_covariance, source_records = [], [], []
+        independent = []  # native spectra whose pixels are taken as independent
+        estimated = []  # noise levels taken from the continuum
         for index, ((wave, flu, errors), covariance) in enumerate(zip(sources, source_covariances)):
             wave, flu = np.asarray(wave, dtype=float), np.asarray(flu, dtype=float)
             noise_source = ("explicit_covariance" if flux_covariance is not None
@@ -1071,9 +1094,10 @@ class spruit:
                     sigma = estimate_continuum_sigma(wave, flu, xor, poly_degree)
                     errors = np.full(len(wave), sigma)
                     noise_source = "continuum_residual_homoscedastic_estimate"
-                    log(logging.INFO, f"Estimated spectrum {index} uncertainties from continuum residuals.")
+                    estimated.append(sigma)
                 if errors is not None:
                     covariance = SpectralCovariance(np.square(errors))
+                    independent.append((wave, flu, errors))
             source_records.append({
                 "spectrum_index": index,
                 "samples": len(wave),
@@ -1095,6 +1119,21 @@ class spruit:
             if any(c is not None for c in output_covariance) else None
         )
         self.preprocessing_used_native = use_native
+        if estimated:
+            log(logging.INFO,
+                f"Estimated the noise of {len(estimated)} spectra from their continuum "
+                f"residuals: {min(estimated):.4g} to {max(estimated):.4g} per pixel.")
+        correlation = None
+        if self.iw in (1, 2) and independent:
+            correlation, uncertainty = neighbour_correlation(independent, xor, poly_degree)
+            if correlation > max(0.1, 5 * uncertainty):
+                log(logging.WARNING,
+                    f"The noise of neighbouring continuum pixels is correlated ({correlation:.2f} "
+                    f"± {uncertainty:.2f}), but the fit treats input pixels as independent. It "
+                    "underestimates the noise of features broader than a pixel by roughly a "
+                    f"factor of {np.sqrt(1 + 2 * correlation):.2f}, and the RMS statistic does "
+                    "not show this. If it matters, pass the covariance of the loaded spectra to "
+                    "Dopin() as flux_covariance.")
 
         log(
             logging.INFO,
@@ -1113,6 +1152,13 @@ class spruit:
                 raise ValueError("input_dpha must contain one finite width in (0, 1] per spectrum.")
         else:
             dpha = np.full(self.pha.size, float(self.delta_phase))
+            listed = np.array([] if self.input_dpha is None else self.input_dpha, dtype=float)
+            listed = listed[np.isfinite(listed)]
+            if listed.size and not np.allclose(listed, self.delta_phase, rtol=0.01, atol=0):
+                log(logging.WARNING,
+                    f"The exposure widths in {self.list} (median {np.median(listed):.4g} cycles) "
+                    f"are ignored; every spectrum gets delta_phase = {self.delta_phase:g}. Pass "
+                    "use_list_dpha=True to use the listed widths.")
         self.used_dpha = dpha.copy()
         self.workdir.mkdir(parents=True, exist_ok=True)
         dopin_path = self.workdir / "dopin"
@@ -1160,6 +1206,8 @@ class spruit:
             "covariance_propagation": "composed_sampling_and_weighted_continuum_fit",
             "phase_sha256": array_digest(self.pha),
             "exposure_width_sha256": array_digest(dpha),
+            "scalar_exposure_width_cycles": None if use_list_dpha else float(self.delta_phase),
+            "neighbouring_pixel_noise_correlation": correlation,
             "sources": source_records,
         }
         (self.workdir / "dopin.json").write_text(
@@ -1287,7 +1335,6 @@ class spruit:
         from .runtime import run
 
         if nri is not None or ndi is not None:
-            import warnings
             warnings.warn("Syncdop(nri, ndi) is obsolete: projection storage is now sized "
                           "exactly at run time.", DeprecationWarning, stacklevel=2)
         return run(self)
@@ -1740,7 +1787,6 @@ def stream(q, k1, porb, m1, inc, colors='k', both_lobes=False, title=True, label
     are checked and a warning reports discrepancies greater than 2 percent.
     Pass ``k1=None`` to derive the scale from those three quantities instead.
     """
-    import warnings
     q = _positive_scalar(q, "q")
     porb = _positive_scalar(porb, "porb")
     m1 = _positive_scalar(m1, "m1")

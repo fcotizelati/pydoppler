@@ -225,14 +225,38 @@ def _continuum_design(wave, target, bands, degree):
     return mask, fit_design, out_design
 
 
-def estimate_continuum_sigma(wave, flux, bands, degree):
-    """Estimate homoscedastic noise with the continuum fit's residual DOF."""
+def _continuum_residual(wave, flux, bands, degree):
+    """Residuals in the continuum windows, their mask, and the fitted rank."""
     mask, design, _ = _continuum_design(wave, wave, bands, degree)
     coefficients, _, rank, _ = np.linalg.lstsq(design, flux[mask], rcond=None)
+    return flux[mask] - design @ coefficients, mask, rank
+
+
+def neighbour_correlation(spectra, bands, degree):
+    """Correlation of the noise in adjacent continuum pixels, pooled over spectra.
+
+    ``spectra`` contains ``(wave, flux, sigma)`` on the native grids. Returns the
+    mean product of neighbouring residuals in units of their errors, which is
+    zero for independent pixels, and its standard error.
+    """
+    products = [np.zeros(0)]
+    for wave, flux, sigma in spectra:
+        residual, mask, _ = _continuum_residual(wave, flux, bands, degree)
+        scaled = residual / sigma[mask]
+        adjacent = np.diff(np.flatnonzero(mask)) == 1
+        products.append((scaled[1:] * scaled[:-1])[adjacent])
+    products = np.concatenate(products)
+    if products.size < 2:
+        return 0.0, np.inf
+    return float(products.mean()), float(products.std() / np.sqrt(products.size))
+
+
+def estimate_continuum_sigma(wave, flux, bands, degree):
+    """Estimate homoscedastic noise with the continuum fit's residual DOF."""
+    residual, mask, rank = _continuum_residual(wave, flux, bands, degree)
     dof = int(np.count_nonzero(mask)) - rank
     if dof <= 0:
         raise ValueError("Cannot estimate noise without continuum residual degrees of freedom.")
-    residual = flux[mask] - design @ coefficients
     sigma = float(np.linalg.norm(residual) / np.sqrt(dof))
     rounding = 32 * np.finfo(float).eps * np.max(np.abs(flux[mask]))
     if not np.isfinite(sigma) or sigma <= rounding:

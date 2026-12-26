@@ -388,6 +388,20 @@ def _status(path):
     return result
 
 
+def _warn_about_changed_settings(dop, preprocessing):
+    """Warn when settings that only Dopin() applies differ from the prepared input."""
+    prepared = preprocessing.get("metadata", {})
+    for name, key in (("lam0", "rest_wavelength_angstrom"),
+                      ("delw", "rest_frame_window_half_width_angstrom"),
+                      ("gama", "systemic_velocity_km_s"),
+                      ("delta_phase", "scalar_exposure_width_cycles")):
+        used = prepared.get(key)
+        if used is not None and float(getattr(dop, name)) != used:
+            dop._log(logging.WARNING,
+                     f"{name} is {float(getattr(dop, name)):g}, but Dopin() prepared the input "
+                     f"with {used:g}, which this run uses. Rerun Dopin() to apply the new value.")
+
+
 def _warn_about_schedule(dop, diagnostics, effective_iw):
     """Log conditions that leave a converged map open to misinterpretation."""
     if diagnostics.get("baseline_raised") == 1:
@@ -459,6 +473,7 @@ def run(dop):
                     "covariance_rcond": dop.covariance_rcond,
                     "input_sha256": _sha(input_path), "solver": solver_identity()}
         manifest["preprocessing"] = preprocessing_provenance(workdir, manifest["input_sha256"])
+        _warn_about_changed_settings(dop, manifest["preprocessing"])
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
         # Repeated runs with the same phases, widths and grids share a projection.
         cache = vars(dop).setdefault("_projection_cache", solver.ProjectionCache())
