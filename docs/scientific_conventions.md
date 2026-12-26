@@ -382,8 +382,17 @@ wrong by 0.02 to 0.19 cycles. They now follow Table 1 of the paper; the wing
 velocities measured from the files agree with that table. One date in the table
 is misprinted (HJD 51193.88306 should read 51193.89306). All the bundled phases
 are later than those of Table 1 by 0.033 cycles, except for three spectra
-(0.028, 0.041 and 0.049). The origin of this offset is unknown. It rotates the
-map by 12 degrees relative to the published one.
+(0.028, 0.041 and 0.049). This rotates the map by 12 degrees relative to the
+published one.
+
+The origin of the offset is not recorded, but two effects together reproduce it:
+the older zero point of Marsh et al. (HJD 2437638.82325 instead of
+2437638.82566), which adds 0.0136 cycles, and half of a 600 s exposure, which
+adds 0.0196. Their sum is 0.0333, against a measured median of 0.0330. The paper
+gives the times of Table 1 as mid-exposure, so the half exposure would have been
+added once too often. A heliocentric correction applied twice would give 0.0321,
+which fits less well. This is an inference from the numbers, so the bundled
+phases are unchanged. To use the phases of Table 1, subtract 0.033.
 
 **Settings.** The windows 6470-6523 and 6604-6660 Angstrom avoid the line wings,
 which reach about 40 Angstrom from the line centre; windows that include them

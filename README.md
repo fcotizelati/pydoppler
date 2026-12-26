@@ -110,7 +110,7 @@ kindly provided by J. Echevarria and published in
 [Echevarria et al. 2007, AJ, 134, 262](https://ui.adsabs.harvard.edu/abs/2007AJ....134..262E/abstract).
 
 - The first 21 are single exposures of 600 s (0.0393 cycles). The last seven combine two exposures each, with an effective width of 900 s (0.0589 cycles).
-- The bundled phases are about 0.033 cycles later than those in Table 1 of the paper, for an unknown reason. This rotates the map by 12° compared with the published one.
+- The bundled phases are about 0.033 cycles later than those in Table 1 of the paper, [probably because of a different zero point and an extra half exposure](docs/scientific_conventions.md#the-bundled-u-gem-example). This rotates the map by 12° compared with the published one.
 - Copies made before December 2026 have wrong phases for the last seven spectra. Replace them with `pydoppler.copy_test_data(workdir, overwrite=True)`.
 
 Run the steps below in order, in one session.
