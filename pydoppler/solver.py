@@ -31,9 +31,16 @@ MAX_HALF_WIDTH = 100
 # Exposure-quadrature samples per (smaller of map pixel, channel) of
 # radial-velocity travel; 3 keeps errors below ~0.05% of a pixel's peak response.
 QUADRATURE_DENSITY = 3.0
-MAX_PROJECTION_THREADS = 4
+MAX_THREADS = 4
 # Array elements per projection work block; bounds the temporary memory.
 _BLOCK_ELEMENTS = 400_000
+# Projections with at least this many weights are applied in a fixed number of
+# pixel blocks. It is independent of the number of threads, and so is the result.
+_PARALLEL_WEIGHTS = 1_000_000
+_PRODUCT_BLOCKS = 8
+# Iterations between exact evaluations of the quantities the optimizer updates
+# linearly; limits the accumulation of rounding errors.
+_REFRESH_INTERVAL = 25
 
 
 class SolverError(RuntimeError):
@@ -126,6 +133,10 @@ def _trapezoid_cdf_inplace(x, ha, hb):
         acc[narrow] = (np.maximum(saved + hn, 0.0) - np.maximum(saved - hn, 0.0)) / (2 * hn)
     np.clip(acc, 0.0, 1.0, out=acc)
     return acc
+
+
+def _thread_count(threads):
+    return min(MAX_THREADS, os.cpu_count() or 1) if threads is None else int(threads)
 
 
 def _capacity_bound(travel, pixel_reach, narrowest, nvp):
@@ -277,10 +288,9 @@ def build_projection(pha, dpha, vp, nv, *, instrument_sigma=0.0, phase_subsample
             nnz = stop
 
     spans = list(zip(bounds[:-1], bounds[1:]))
-    if threads is None:
-        threads = min(MAX_PROJECTION_THREADS, os.cpu_count() or 1)
+    threads = _thread_count(threads)
     if threads > 1 and len(spans) > 1:
-        pool = ThreadPoolExecutor(int(threads))
+        pool = ThreadPoolExecutor(threads)
         try:
             store(pool.map(block, spans))
         finally:
@@ -293,6 +303,55 @@ def build_projection(pha, dpha, vp, nv, *, instrument_sigma=0.0, phase_subsample
     np.cumsum(counts, out=indptr[1:])
     matrix = sparse.csc_matrix((values[:nnz], indices[:nnz], indptr), shape=(nil, nol))
     return matrix, indx, indy, va, dvmap
+
+
+class Projection:
+    """Sparse forward model of one geometry and the map grid it refers to.
+
+    The arguments are the values returned by :func:`build_projection`. The
+    products accept a parallel ``run`` in place of the built-in ``map``.
+    """
+
+    def __init__(self, matrix, indx, indy, va, dvmap):
+        self.matrix, self.indx, self.indy = matrix, indx, indy
+        self.va, self.dvmap = va, dvmap
+        self.parallel = matrix.nnz >= _PARALLEL_WEIGHTS
+        starts = matrix.indptr
+        cuts = np.searchsorted(starts, np.linspace(
+            0, matrix.nnz, (_PRODUCT_BLOCKS if self.parallel else 1) + 1))
+        cuts[0], cuts[-1] = 0, matrix.shape[1]
+        self._blocks = []
+        for a, b in zip(cuts[:-1], cuts[1:]):
+            entries = slice(starts[a], starts[b])
+            block = sparse.csc_matrix(
+                (matrix.data[entries], matrix.indices[entries], starts[a:b + 1] - starts[a]),
+                shape=(matrix.shape[0], b - a), copy=False)
+            self._blocks.append((slice(a, b), block, block.T))
+
+    def forward(self, x, run=map):
+        """Project a map: pixels (nol) -> data (nil)."""
+        return sum(run(lambda part: part[1] @ x[part[0]], self._blocks))
+
+    def adjoint(self, d, run=map):
+        """Back-project data: data (nil) -> pixels (nol)."""
+        return np.concatenate(list(run(lambda part: part[2] @ d, self._blocks)))
+
+
+class ProjectionCache:
+    """Keeps the latest projection for further fits with the same geometry."""
+
+    def __init__(self):
+        self._key = self._projection = None
+
+    def get(self, key, build):
+        if self._projection is None or key != self._key:
+            self._key = self._projection = None         # free the old matrix first
+            self._projection = build()
+            self._key = key
+        return self._projection
+
+    def __reduce__(self):
+        return ProjectionCache, ()                      # copies start without the matrix
 
 
 @dataclass
@@ -326,7 +385,8 @@ class Tomography:
                  *, ih=1, iw=0, pb0=0.0, pb1=0.0, ns=7, ac=8e-4, nim=1000, al0=0.0, alf=1.7,
                  nal=0, clim=1.0, norm=0, wid=1.0e6, af=0.0, instrument_sigma=0.0,
                  phase_subsamples=0, baseline_fraction=0.1, map_size=4, threads=None,
-                 deadline=None, log: Optional[Callable[[str], None]] = None):
+                 deadline=None, log: Optional[Callable[[str], None]] = None,
+                 cache: Optional[ProjectionCache] = None):
         flux = np.asarray(flux, dtype=float)
         if flux.ndim != 2:
             raise ValueError("flux must have shape (nph, nvp).")
@@ -360,7 +420,9 @@ class Tomography:
         self.instrument_sigma = float(instrument_sigma)
         self.phase_subsamples = int(phase_subsamples)
         self.baseline_fraction = float(baseline_fraction)
-        self.threads, self.deadline = threads, deadline
+        self.threads, self.deadline = _thread_count(threads), deadline
+        self.cache = ProjectionCache() if cache is None else cache
+        self._run = map                             # a thread pool's map during solve()
         self._log = log if log is not None else (lambda text: None)
         self.phase_valid = phase_mask(np.asarray(phases, dtype=float), pb0, pb1)
         self._statistical_input(flux, sigma, precision, ranks, int(norm))
@@ -450,32 +512,38 @@ class Tomography:
         self.information = self.likelihood_scale * total / used
 
     def apply_precision(self, residual):
-        """Return ``(W r, r^T W r)``; masked spectra contribute nothing."""
+        """Return ``W r``; masked spectra contribute nothing."""
         r = residual.reshape(self.nph, self.nvp)
         if self.iw == 2:
             z = np.matmul(self.precision, r[:, :, None])[:, :, 0]
             z[~self.phase_valid] = 0.0
         else:
             z = self.stat_weights * r
-        return z.ravel(), float(np.sum(r * z))
+        return z.ravel()
 
     # -- forward model -----------------------------------------------------
     def build_projection(self):
-        self.matrix, self.indx, self.indy, self.va, self.dvmap = build_projection(
-            self.pha, self.dpha, self.vp, self.nv, instrument_sigma=self.instrument_sigma,
-            phase_subsamples=self.phase_subsamples, wid=self.wid, af=self.af,
-            threads=self.threads, deadline=self.deadline)
-        self._adjoint = self.matrix.T               # CSR view of the same storage
+        """Build the forward model, or reuse the cached one of the same geometry."""
+        options = dict(instrument_sigma=self.instrument_sigma,
+                       phase_subsamples=self.phase_subsamples, wid=self.wid, af=self.af)
+        key = (self.pha.tobytes(), self.dpha.tobytes(), self.vp.tobytes(), self.nv,
+               *options.values())
+        self.projection = self.cache.get(key, lambda: Projection(*build_projection(
+            self.pha, self.dpha, self.vp, self.nv, threads=self.threads,
+            deadline=self.deadline, **options)))
+        self.matrix = self.projection.matrix
+        self.indx, self.indy = self.projection.indx, self.projection.indy
+        self.va, self.dvmap = self.projection.va, self.projection.dvmap
         self.nol = self.matrix.shape[1]
         self.change_maps = np.zeros((4, self.nol), dtype=np.float32)
 
     def fproj(self, x):
         """Forward projection: map (nol) -> data (nil)."""
-        return self.matrix @ x
+        return self.projection.forward(x, self._run)
 
     def bproj(self, d):
         """Adjoint (back) projection: data (nil) -> map (nol)."""
-        return self._adjoint @ d
+        return self.projection.adjoint(d, self._run)
 
     def baseline(self, dat):
         """Projected flat map that lets a positive latent map describe signed data.
@@ -520,64 +588,83 @@ class Tomography:
         grid = correlate1d(grid, self._kernel, axis=0, mode="reflect")
         return grid[self.indx, self.indy]
 
-    def entr(self, ps):
-        """Entropy S = -sum[x log(x/chi) - x + chi] with chi = W x.
-
-        Returns ``(S, dS/dx, chi, log(x/chi))``. The gradient includes the
-        dependence of chi on x (W is symmetric).
-        """
-        chi = self.chims(ps)
+    def entropy(self, ps, chi):
+        """Return ``(S, log(x/chi))`` for S = -sum[x log(x/chi) - x + chi], chi = W x."""
         tem = np.log(ps) - np.log(chi)
-        s = float(np.sum(-ps * (tem - 1) - chi))
-        sp = -tem + self.chims((ps - chi) / chi)
-        return s, sp, chi, tem
+        return float(np.sum(-ps * (tem - 1) - chi)), tem
+
+    def entropy_gradient(self, ps, chi, tem):
+        """dS/dx, including the dependence of chi on x (W is symmetric)."""
+        return -tem + self.chims((ps - chi) / chi)
 
     # -- likelihood --------------------------------------------------------
-    def like(self, pht, ph):
-        """Likelihood H and its gradient with respect to the map."""
-        if self.ih == 0 and self.iw == 0:
+    def score(self, pht, ph):
+        """Derivative of the unscaled likelihood with respect to the model data."""
+        if self.ih == 0:
+            used = self.stat_weights.ravel() != 0
+            return np.where(used, pht / np.maximum(ph, TINY) - 1, 0.0)
+        return self.apply_precision(pht - ph)
+
+    def likelihood(self, pht, ph, score):
+        """Likelihood H of the model data ``ph``, whose score is ``score``."""
+        if self.ih == 0:
             used = self.stat_weights.ravel() != 0
             pp = np.maximum(ph, TINY)
             h = float(np.sum((pht * np.log(pp) - pp)[used]))
-            phh = np.where(used, pht / pp - 1, 0.0)
         else:
-            phh, quadratic = self.apply_precision(pht - ph)
-            h = -0.5 * quadratic
-        return h * self.likelihood_scale, self.bproj(phh * self.likelihood_scale)
+            h = -0.5 * float((pht - ph) @ score)
+        return h * self.likelihood_scale
 
-    def lamun(self, pht, ps, d1, d2, ph, chi, tem, al):
+    def likelihood_gradient(self, score):
+        """dH/dx from the score of the model data."""
+        return self.bproj(score * self.likelihood_scale)
+
+    # -- quantities carried by the optimizer --------------------------------
+    def state(self, pht, ps):
+        """A map ``x`` with its projection, default map ``W x`` and score."""
+        ph = self.fproj(ps)
+        return ps, ph, self.chims(ps), self.score(pht, ph)
+
+    def direction(self, d):
+        """The change of :meth:`state` per unit step along the map direction ``d``.
+
+        The changes are exact for any step, except for the score of the
+        legacy log objective, which is not linear in the map.
+        """
+        dph = self.fproj(d)
+        return d, dph, self.chims(d), 0.0 if self.ih == 0 else -self.apply_precision(dph)
+
+    def advance(self, pht, state, direction, step):
+        """:meth:`state` after a step, without another projection or smoothing."""
+        ps, ph, chi, score = (a + step * b for a, b in zip(state, direction))
+        return ps, ph, chi, self.score(pht, ph) if self.ih == 0 else score
+
+    def lamun(self, pht, state, first, second, tem, al):
         """Newton step in the plane of two directions.
 
         Uses exact first and second directional derivatives of Q = H + alpha S
-        and returns the coefficients ``(fla, fmu)`` of ``d1`` and ``d2``.
+        and returns the coefficients ``(fla, fmu)`` of ``first`` and ``second``.
         """
-        dph1, dph2 = self.fproj(d1), self.fproj(d2)
-        if self.ih == 0 and self.iw == 0:
+        ps, ph, chi, score = state
+        (d1, dph1, dch1, dsc1), (d2, dph2, dch2, dsc2) = first, second
+        if self.ih == 0:
             used = self.stat_weights.ravel() != 0
             target = pht[used]
             pp = np.maximum(ph[used], TINY)
-            dpp = target / pp - 1
             xl, xm = dph1[used] / pp, dph2[used] / pp
-            hl, hm = np.sum(dph1[used] * dpp), np.sum(dph2[used] * dpp)
             hll, hlm, hmm = (-np.sum(xl ** 2 * target), -np.sum(xl * xm * target),
                              -np.sum(xm ** 2 * target))
         else:
-            rw, _ = self.apply_precision(pht - ph)
-            _, q1 = self.apply_precision(dph1)
-            z2, q2 = self.apply_precision(dph2)
-            hl, hm, hlm, hll, hmm = dph1 @ rw, dph2 @ rw, -(dph1 @ z2), -q1, -q2
-        hl, hll, hm, hlm, hmm = (value * self.likelihood_scale
-                                 for value in (hl, hll, hm, hlm, hmm))
-        sl = sll = sm = slm = smm = 0.0
-        if al > 0:
-            dch1, dch2 = self.chims(d1), self.chims(d2)
-            pl, pm = d1 / ps, d2 / ps
-            tl, tm = dch1 / chi, dch2 / chi
-            pz = ps - chi
-            sl, sm = np.sum(-d1 * tem + pz * tl), np.sum(-d2 * tem + pz * tm)
-            sll = -np.sum(ps * (pl - tl) ** 2)
-            slm = -np.sum(ps * (pl - tl) * (pm - tm))
-            smm = -np.sum(ps * (pm - tm) ** 2)
+            hll, hlm, hmm = dph1 @ dsc1, dph1 @ dsc2, dph2 @ dsc2
+        hl, hll, hm, hlm, hmm = (value * self.likelihood_scale for value in
+                                 (dph1 @ score, hll, dph2 @ score, hlm, hmm))
+        pl, pm = d1 / ps, d2 / ps
+        tl, tm = dch1 / chi, dch2 / chi
+        pz = ps - chi
+        sl, sm = np.sum(-d1 * tem + pz * tl), np.sum(-d2 * tem + pz * tm)
+        sll = -np.sum(ps * (pl - tl) ** 2)
+        slm = -np.sum(ps * (pl - tl) * (pm - tm))
+        smm = -np.sum(ps * (pm - tm) ** 2)
         ql, qll, qlm = hl + al * sl, hll + al * sll, hlm + al * slm
         qm, qmm = hm + al * sm, hmm + al * smm
         dd = qmm * qll - qlm ** 2
@@ -609,18 +696,19 @@ class Tomography:
     def _optimize(self, pht, al, ps):
         ac, nim = self.ac, self.nim
         self.change_maps[:] = 0
-        s, dsa, chi, tem = 0.0, np.zeros(self.nol), None, None
-        ph = self.fproj(ps)
-        h, dha = self.like(pht, ph)
-        if al > 0:
-            s, dsa, chi, tem = self.entr(ps)
-        dps0 = None
+        previous, exact = None, True
         for nit in range(nim + 1):
             self._check_deadline()
+            if exact or nit % _REFRESH_INTERVAL == 0:
+                state, exact = self.state(pht, ps), True
+                h = self.likelihood(pht, state[1], state[3])
+                s, tem = self.entropy(ps, state[2])
             hs = h + al * s
             self.objective = hs
             if not np.isfinite(hs):
                 return ps, nit, hs, s, 3
+            dha = self.likelihood_gradient(state[3])
+            dsa = self.entropy_gradient(ps, state[2], tem)
             grad = dha + al * dsa
             dps = ps * grad
             norm = float(np.sqrt(np.sum(dps ** 2)))
@@ -634,43 +722,45 @@ class Tomography:
                 return ps, nit, hs, s, 0
             if nit == nim:
                 return ps, nit, hs, s, 1
-            if nit == 0:
-                dps0 = dps
-            fla, fmu = self.lamun(pht, ps, dps0, dps, ph, chi, tem, al)
-            up = fla * dps0 + fmu * dps
-            slope = float(grad @ up)
+            uphill = self.direction(dps)
+            if previous is None:
+                previous = uphill
+            fla, fmu = self.lamun(pht, state, previous, uphill, tem, al)
+            up = tuple(fla * a + fmu * b for a, b in zip(previous, uphill))
+            slope = float(grad @ up[0])
             if not np.isfinite(slope) or slope <= 0:
-                up = dps
-                slope = float(grad @ up)
+                up = uphill
+                slope = float(grad @ dps)
             step = 1.0
-            shrinking = up < 0
+            shrinking = up[0] < 0
             if shrinking.any():
-                step = min(step, float(np.min(-0.99 * ps[shrinking] / up[shrinking])))
+                step = min(step, float(np.min(-0.99 * ps[shrinking] / up[0][shrinking])))
             accepted = False
             for _ in range(60):
                 self._check_deadline()
-                trial = ps + step * up
-                ph_t = self.fproj(trial)
-                hnew, dha_t = self.like(pht, ph_t)
-                snew, dsa_t, chi_t, tem_t = 0.0, dsa, chi, tem
-                if al > 0:
-                    snew, dsa_t, chi_t, tem_t = self.entr(trial)
-                qnew = hnew + al * snew
-                if np.isfinite(qnew) and qnew >= hs + 1.0e-4 * step * slope:
+                trial = self.advance(pht, state, up, step)
+                h_trial = self.likelihood(pht, trial[1], trial[3])
+                s_trial, tem_trial = self.entropy(trial[0], trial[2])
+                q_trial = h_trial + al * s_trial
+                if np.isfinite(q_trial) and q_trial >= hs + 1.0e-4 * step * slope:
                     accepted = True
                     break
                 step /= 2
             if not accepted:
-                return ps, nit, hs, s, 2
-            # Reuse the accepted trial's projection, likelihood and entropy.
-            ps, ph, dha, dsa, h, s, chi, tem = trial, ph_t, dha_t, dsa_t, hnew, snew, chi_t, tem_t
-            dps0 = step * up
+                if exact:
+                    return ps, nit, hs, s, 2
+                exact = True                        # rule out rounding: retry from exact values
+                continue
+            state, h, s, tem, exact = trial, h_trial, s_trial, tem_trial, False
+            ps = state[0]
+            previous = tuple(step * a for a in up)
             self.change_maps[nit % 4] = grad
         raise AssertionError("The optimizer loop always returns.")
 
     def rrms(self, dat, model):
         """RMS statistic: sqrt(r^T W r / rank) over unmasked spectra."""
-        _, quadratic = self.apply_precision(dat - model)
+        residual = dat - model
+        quadratic = float(residual @ self.apply_precision(residual))
         return float(np.sqrt(max(quadratic, 0.0) / self.statistic_rank))
 
     # -- regularization schedule ------------------------------------------
@@ -765,6 +855,15 @@ class Tomography:
     # -- driver ------------------------------------------------------------
     def solve(self) -> SolverResult:
         """Build the forward model, run the alpha schedule and scale the outputs."""
+        with ThreadPoolExecutor(self.threads) as pool:
+            if self.threads > 1:
+                self._run = pool.map
+            try:
+                return self._solve()
+            finally:
+                self._run = map
+
+    def _solve(self):
         nph, nvp = self.nph, self.nvp
         self._log(" Floating-default maximum entropy Doppler tomography")
         self._log(f" ih, iw     {self.ih} {self.iw}")

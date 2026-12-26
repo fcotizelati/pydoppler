@@ -462,6 +462,8 @@ def run(dop):
                     "input_sha256": _sha(input_path), "solver": solver_identity()}
         manifest["preprocessing"] = preprocessing_provenance(workdir, manifest["input_sha256"])
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+        # Repeated runs with the same phases, widths and grids share a projection.
+        cache = vars(dop).setdefault("_projection_cache", solver.ProjectionCache())
         try:
             for name in ("dop.out", "dop.log", "dop.status", "dop.normalization"):
                 (workdir / name).unlink(missing_ok=True)
@@ -471,7 +473,7 @@ def run(dop):
                         phases, widths, vp, flux.T, None if sigma is None else sigma.T,
                         precision, ranks, threads=dop.threads,
                         deadline=time.monotonic() + dop.run_timeout,
-                        log=lambda text: log.write(text + "\n"), **settings)
+                        log=lambda text: log.write(text + "\n"), cache=cache, **settings)
                 except solver.SolverTimeout as exc:
                     raise RuntimeError(
                         f"Tomography exceeded the run_timeout of {dop.run_timeout} s.") from exc

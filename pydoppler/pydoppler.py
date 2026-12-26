@@ -429,7 +429,7 @@ class spruit:
         self.covariance_rcond = 1e-10
         self.covariance_ranks = None
         self.map_size = None  # otherwise use overs times the spectral channel count
-        self.threads = None  # projection threads; None: up to four
+        self.threads = None  # solver threads; None: up to four
         self.run_timeout = 600.0
         self.max_memory_bytes = 2_000_000_000
         self.fit_diagnostics = None

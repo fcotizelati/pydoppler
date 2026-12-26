@@ -113,13 +113,17 @@ def test_building_blocks_match_fortran(name):
     forward = problem.fproj(ps)
     close(forward, stored("forward").ravel())
     close(problem.bproj(stored("t").ravel()), stored("back"))
-    likelihood, gradient = problem.like(target, forward)
-    assert likelihood == pytest.approx(expected["likelihood"], rel=1e-11)
-    close(gradient, stored("dha"))
-    entropy, entropy_gradient, default, logratio = problem.entr(ps)
+    state = problem.state(target, ps)
+    _, model, default, score = state
+    np.testing.assert_array_equal(model, forward)
+    assert problem.likelihood(target, model, score) == pytest.approx(
+        expected["likelihood"], rel=1e-11)
+    close(problem.likelihood_gradient(score), stored("dha"))
+    entropy, logratio = problem.entropy(ps, default)
     assert entropy == pytest.approx(expected["entropy"], rel=1e-11)
     close(default, stored("chi"))
-    close(entropy_gradient, stored("dsa"))
-    fla, fmu = problem.lamun(target, ps, d1, d2, forward, default, logratio, 0.7)
+    close(problem.entropy_gradient(ps, default, logratio), stored("dsa"))
+    fla, fmu = problem.lamun(target, state, problem.direction(d1), problem.direction(d2),
+                             logratio, 0.7)
     assert (fla, fmu) == pytest.approx((expected["fla"], expected["fmu"]), rel=1e-9)
     assert problem.rrms(target, forward) == pytest.approx(expected["rms"], rel=1e-11)

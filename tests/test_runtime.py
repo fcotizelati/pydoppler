@@ -1,9 +1,11 @@
+import copy
 import json
 
 import numpy as np
 import pytest
 
 import pydoppler
+from pydoppler import solver
 from pydoppler.runtime import _status, covariance_modes, phase_mask, read_input
 
 
@@ -132,6 +134,32 @@ def test_thread_count_is_validated_and_does_not_change_the_map(tmp_path):
         dop.Syncdop()
         maps.append((tmp_path / "dop.out").read_bytes())
     assert maps[0] == maps[1]
+
+
+def test_projection_is_rebuilt_only_when_the_geometry_changes(tmp_path, monkeypatch):
+    dop = pydoppler.spruit(workdir=tmp_path)
+    dop.verbose = False
+    dop.map_size = 20
+    dop.clim = 1.6
+    _synthetic_input(dop)
+    built = []
+    build = solver.build_projection
+    monkeypatch.setattr(solver, "build_projection",
+                        lambda *args, **kwargs: built.append(1) or build(*args, **kwargs))
+    dop.Syncdop()
+    first = (tmp_path / "dop.out").read_bytes()
+    dop.ns = 3
+    dop.pb0, dop.pb1 = .4, .6
+    dop.Syncdop()
+    assert len(built) == 1  # neither setting changes the projection
+    dop.ns, dop.pb0, dop.pb1 = 7, 0, 0
+    dop.Syncdop()
+    assert (tmp_path / "dop.out").read_bytes() == first
+    dop.map_size = 24
+    dop.Syncdop()
+    assert len(built) == 2
+    copy.deepcopy(dop).Syncdop()  # copies do not carry the matrix
+    assert len(built) == 3
 
 
 def test_read_input_retains_tiny_physical_flux(tmp_path):

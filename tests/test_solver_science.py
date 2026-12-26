@@ -148,13 +148,16 @@ def test_objective_derivatives_and_projection_adjoint():
         direction @ problem.bproj(testdata), rel=1e-12)
 
     def evaluate(x):
-        h, dha = problem.like(pht, problem.fproj(x))
-        s, dsa, chi, tem = problem.entr(x)
-        return h, s, dha, dsa, chi, tem
+        state = problem.state(pht, x)
+        _, model, chi, score = state
+        s, tem = problem.entropy(x, chi)
+        return (problem.likelihood(pht, model, score), s, problem.likelihood_gradient(score),
+                problem.entropy_gradient(x, chi, tem), state, tem)
 
     al = 0.7
-    h, s, dha, dsa, chi, tem = evaluate(ps)
-    _, fmu = problem.lamun(pht, ps, direction, direction, problem.fproj(ps), chi, tem, al)
+    h, s, dha, dsa, state, tem = evaluate(ps)
+    change = problem.direction(direction)
+    _, fmu = problem.lamun(pht, state, change, change, tem, al)
     hessian = -(direction @ dha + al*(direction @ dsa))/fmu
     eps = 1.0e-3
     hplus, splus = evaluate(ps + eps*direction)[:2]
@@ -274,6 +277,36 @@ def test_projection_does_not_depend_on_threads_or_work_blocks(monkeypatch):
     assert np.any(radius < 0.8*va)
     np.testing.assert_allclose(weight[radius < 0.8*va], 1.0, rtol=1e-12)
     assert weight.max() <= 1 + 1e-12 and weight.min() < 0.99
+
+
+def test_linear_updates_follow_the_exact_iterations(monkeypatch):
+    """Carrying projections along the search direction does not change the path."""
+    noisy = _swave(PHASES) + 0.3*np.random.default_rng(4).normal(size=(4, 41))
+    results = []
+    for interval in (1, 25):  # 1 evaluates every iteration from scratch
+        monkeypatch.setattr(solver, "_REFRESH_INTERVAL", interval)
+        results.append(_run(flux=noisy, alpha=.03, ac=1e-5, nim=5000)[0])
+    exact, carried = results
+    assert exact.converged and carried.converged
+    assert carried.status["total_iterations"] > 50
+    assert carried.status["total_iterations"] == pytest.approx(
+        exact.status["total_iterations"], rel=0.02)
+    np.testing.assert_allclose(carried.image, exact.image, rtol=0,
+                               atol=1e-6*np.max(np.abs(exact.image)))
+
+
+def test_parallel_products_do_not_change_the_result(monkeypatch):
+    monkeypatch.setattr(solver, "_PARALLEL_WEIGHTS", 1)
+    problem = solver.Tomography(PHASES, np.full(4, .05), VELOCITY*1e5, _swave(PHASES), iw=0,
+                                map_size=20)
+    problem.build_projection()
+    assert len(problem.projection._blocks) > 1
+    x, d = np.sin(np.arange(problem.nol)), np.cos(np.arange(problem.nil))
+    np.testing.assert_allclose(problem.fproj(x), problem.matrix @ x, rtol=0, atol=1e-14)
+    np.testing.assert_array_equal(problem.bproj(d), problem.matrix.T @ d)
+    images = [solver.solve(PHASES, np.full(4, .05), VELOCITY*1e5, _swave(PHASES), iw=0, clim=99,
+                           map_size=20, threads=threads).image for threads in (1, 3)]
+    np.testing.assert_array_equal(images[0], images[1])
 
 
 def test_expired_deadline_stops_the_run():
