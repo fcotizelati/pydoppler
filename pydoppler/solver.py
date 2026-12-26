@@ -769,9 +769,11 @@ class Tomography:
 
         A bracketed crossing is refined by bisection in log(alpha), so the
         accepted map is close to the most regularized one meeting the target.
-        The schedule stops early (ier=1, plateau=1) when the statistic no
-        longer improves. ``ier``: 0 success; 1 target not met; 10+k optimizer
-        failure k; 19 nonfinite statistic.
+        The schedule stops early (ier=1, plateau=1) when the statistic has
+        stopped falling: after larger improvements, a step gains less than 0.1%
+        and the next one gains as little or fails to converge. ``ier``: 0
+        success; 1 target not met; 10+k optimizer failure k; 19 nonfinite
+        statistic.
         """
         alf, clim = self.alf, self.clim
         out = dict(ier=1, bracketed=0, plateau=0, nit_total=0, nit_last=0, steps=0,
@@ -796,11 +798,16 @@ class Tomography:
             out.update(vmo=trial["vm"].copy(), dato=trial["model"].copy(), alx=alpha,
                        rr=trial["rr"], sx=trial["s"], nit_last=trial["nit"])
 
-        rr_prev, drop_prev, ratio_prev = np.inf, -1.0, -1.0
+        rr_prev, falling, flat_steps = np.inf, False, 0
         al_hi, vm_hi = al0, trial["vm"].copy()
         for ial in range(1, nalpha + 1):
             al = al0 / alf ** (ial - 1)
             if solve(al) != 0:
+                if flat_steps and out["ier"] in (11, 12):
+                    # Already level at the previous alpha: that is the result.
+                    self.rms_floor_estimate = out["rr"]
+                    out.update(plateau=1, ier=1)
+                    return out
                 # Report the failing solve; no map is accepted from it.
                 out.update(rr=trial["rr"], alx=al, nit_last=trial["nit"])
                 return out
@@ -825,28 +832,18 @@ class Tomography:
                             vm_hi, al_hi = trial["vm"].copy(), al_mid
                 return out
             if ial > 1:
-                drop = rr_prev - trial["rr"]
-                # Stop when the statistic has stopped improving, or when geometric
-                # extrapolation of steadily shrinking improvements (a lower bound in
-                # practice) shows the remaining schedule cannot reach the target.
-                if drop < 1.0e-3 * rr_prev:
-                    self.rms_floor_estimate = trial["rr"]
-                    accept(al)
-                    out.update(plateau=1, ier=1)
-                    return out
-                if drop_prev > 0:
-                    ratio = drop / drop_prev
-                    # Two consecutive shrinking steps are required, and the slower of
-                    # the two decay rates is used, so the extrapolated floor errs low.
-                    if 0 < ratio < 0.8 and 0 < ratio_prev < 0.8:
-                        slower = max(ratio, ratio_prev)
-                        self.rms_floor_estimate = trial["rr"] - drop * slower / (1 - slower)
-                        if self.rms_floor_estimate > clim * (1 + 1.0e-3):
-                            accept(al)
-                            out.update(plateau=1, ier=1)
-                            return out
-                    ratio_prev = ratio
-                drop_prev = drop
+                # The improvements can shrink and grow again along the schedule, so
+                # only a statistic that has levelled off counts as the floor. It is
+                # also flat at the start if alpha is too large to resolve the data.
+                if rr_prev - trial["rr"] >= 1.0e-3 * rr_prev:
+                    falling, flat_steps = True, 0
+                elif falling:
+                    flat_steps += 1
+                    if flat_steps == 2:
+                        self.rms_floor_estimate = trial["rr"]
+                        accept(al)
+                        out.update(plateau=1, ier=1)
+                        return out
             accept(al)
             out["ier"] = 1
             vm_hi, al_hi, rr_prev = trial["vm"].copy(), al, trial["rr"]

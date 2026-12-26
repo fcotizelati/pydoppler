@@ -238,7 +238,38 @@ def test_alpha_schedule_brackets_target_and_reports_plateau():
     assert not result.converged
     assert result.status["optimizer_status"] == 1
     assert result.status["rms_plateau"] == 1
-    assert result.status["rms_floor_estimate"] > 0.2
+    floor = result.status["rms_floor_estimate"]
+    assert floor == result.status["fit_statistic"] > 0.2
+    # A target just above the reported floor is indeed attainable.
+    assert _run(flux=noisy, alpha=30.0, nal=40, clim=1.02*floor)[0].converged
+
+
+def test_failure_after_levelling_off_reports_the_floor(monkeypatch):
+    """Weak regularization converges slowly; a known floor must not be lost to that."""
+    noisy = _swave(PHASES) + 0.3*np.random.default_rng(4).normal(size=(4, 41))
+    settings = dict(flux=noisy, alpha=30.0, nal=40, clim=0.2)
+    full = _run(**settings)[0].status
+    optimize, calls = solver.Tomography.optimize, []
+
+    def last_step_fails(self, *args):
+        calls.append(args)
+        result = optimize(self, *args)
+        return result if len(calls) < full["alpha_steps"] else (*result[:-1], 1)
+
+    monkeypatch.setattr(solver.Tomography, "optimize", last_step_fails)
+    status = _run(**settings)[0].status
+    assert len(calls) == full["alpha_steps"]
+    assert (status["optimizer_status"], status["rms_plateau"]) == (1, 1)
+    assert status["alpha"] == pytest.approx(1.7*full["alpha"])
+    assert status["fit_statistic"] == pytest.approx(full["fit_statistic"], rel=1.1e-3)
+
+
+def test_alpha_schedule_passes_a_flat_start():
+    """An excessive first alpha leaves the statistic flat before it falls."""
+    noisy = _swave(PHASES) + 0.3*np.random.default_rng(4).normal(size=(4, 41))
+    result, _, _ = _run(flux=noisy, alpha=3000.0, nal=60, clim=1.1)
+    assert result.converged
+    assert result.status["target_bracketed"] == 1
 
 
 def test_fast_pixel_response_equals_the_general_formula():

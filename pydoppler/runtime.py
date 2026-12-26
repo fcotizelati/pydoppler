@@ -364,16 +364,13 @@ def _status(path):
             raise RuntimeError(f"Invalid/nonfinite solver status field: {key}.")
     if result["optimizer_status"] == 1:
         if result.get("rms_plateau") == 1:
-            floor = result.get("rms_floor_estimate", -1)
-            floor_text = (f"; the schedule's RMS floor is about {floor:.4g}"
-                          if isinstance(floor, float) and floor > 0 else "")
             raise RuntimeError(
-                "The RMS target is not attainable: the statistic is "
-                f"{result['fit_statistic']:.6g} at alpha={result.get('alpha', float('nan')):.4g} "
-                f"and is levelling off above the target {result['fit_target']:.6g}{floor_text}. "
-                "Weaker regularization cannot fit the remaining residuals with a positive "
-                "map. Inspect the residuals (continuum placement, noise estimate, phase "
-                "coverage); raise clim only with a justified noise model. See dop.log."
+                "The RMS target is not attainable: the statistic has levelled off at "
+                f"{result['fit_statistic']:.6g} (alpha={result.get('alpha', float('nan')):.4g}), "
+                f"above the target {result['fit_target']:.6g}. Weaker regularization cannot fit "
+                "the remaining residuals with a positive, stationary map. Check the continuum "
+                "windows, the noise estimate, eclipsed phases (pb0, pb1) and changes of line "
+                "flux (norm); otherwise raise clim. See dop.log."
             )
         raise RuntimeError(
             "Optimizer converged, but the alpha schedule did not reach the RMS target: "

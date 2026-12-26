@@ -45,7 +45,8 @@ def _inputs(name):
     return arguments, settings
 
 
-@pytest.mark.parametrize("name", sorted(CASES))
+# The Fortran schedule gave up on this target by extrapolation, a rule since removed.
+@pytest.mark.parametrize("name", sorted(set(CASES) - {"unattainable_target"}))
 def test_inversion_matches_fortran(name):
     arguments, settings = _inputs(name)
     expected = CASES[name]["status"]
