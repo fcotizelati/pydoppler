@@ -50,7 +50,8 @@ def _inputs(name):
 def test_inversion_matches_fortran(name):
     arguments, settings = _inputs(name)
     expected = CASES[name]["status"]
-    result = solver.solve(*arguments, **settings)
+    # The rule for the automatic start has changed since; repeat the stored start.
+    result = solver.solve(*arguments, **{**settings, "al0": expected["alpha_start"]})
     for key in EXACT:
         assert result.status[key] == expected[key], key
     for key in CLOSE:

@@ -414,7 +414,7 @@ class spruit:
         self.ns = 7
         self.ac = 8e-4
         self.nim = 1000
-        self.al0 = None  # None: automatic (0.002 per unit channel information)
+        self.al0 = None  # None: automatic, from the data's noise, sampling and flux
         self.alf = 1.7
         self.nal = None  # None: 0 for unweighted fits, 25 for Gaussian fits
         self.clim = None  # None: 1.0

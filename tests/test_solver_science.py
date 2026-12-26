@@ -340,6 +340,38 @@ def test_parallel_products_do_not_change_the_result(monkeypatch):
     np.testing.assert_array_equal(images[0], images[1])
 
 
+def _ring_and_spot(channel, half_width):
+    """Channel-averaged spectra of a disc-like double peak and an orbiting spot."""
+    phases = (np.arange(12) + 0.5)/12
+    velocity = channel*np.arange(-round(half_width/channel), round(half_width/channel) + 1)
+    edges = np.r_[velocity - channel/2, velocity[-1] + channel/2]
+
+    def line(centre, sigma, flux):
+        return flux*np.diff(ndtr((edges - centre)/sigma))/channel
+
+    flux = [line(-450, 150, 300) + line(450, 150, 300)
+            + line(-300*np.cos(2*np.pi*p) + 400*np.sin(2*np.pi*p), 90, 200) for p in phases]
+    return phases, velocity, np.array(flux)
+
+
+def test_automatic_alpha_does_not_depend_on_sampling_or_window_width():
+    def fit(channel, half_width, al0=0.0):
+        phases, velocity, flux = _ring_and_spot(channel, half_width)
+        result = solver.solve(phases, np.full(12, .02), velocity*1e5, flux, iw=0, clim=99, ns=4,
+                              ac=1e-5, nim=5000, al0=al0, map_size=round(half_width/34) + 1)
+        assert result.converged
+        return result.image.max(), result.status["alpha"]
+
+    peak, alpha = fit(34, 1190)
+    finer, finer_alpha = fit(17, 1190)
+    wider, _ = fit(34, 1802)
+    assert finer_alpha == pytest.approx(alpha/2, rel=0.03)
+    assert finer == pytest.approx(peak, rel=0.02)
+    assert wider == pytest.approx(peak, rel=0.02)
+    # The same alpha regularizes the finer sampling more strongly.
+    assert fit(17, 1190, al0=alpha)[0] < 0.9*peak
+
+
 def test_expired_deadline_stops_the_run():
     arguments = (PHASES, np.full(4, .001), VELOCITY*1e5, _swave(PHASES))
     with pytest.raises(solver.SolverTimeout):

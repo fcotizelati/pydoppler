@@ -108,6 +108,7 @@ def test_bundled_dataset_runs_full_pipeline_headless(tmp_path: Path):
     dop.nbins = 28
 
     dop.Foldspec()
+    dop.al0 = 0.002
     dop.Dopin(plot=False, continuum_band=[6500, 6537, 6591, 6620])
     diagnostics = dop.Syncdop()
     _, dopmap = dop.Dopmap(plot=False)
@@ -120,7 +121,6 @@ def test_bundled_dataset_runs_full_pipeline_headless(tmp_path: Path):
     # lift the baseline, so the map stays (nearly) nonnegative, smooth, and
     # peaks in the disc rather than at the rim of the velocity grid.
     assert diagnostics["baseline_raised"] == 0
-    assert diagnostics["alpha"] == pytest.approx(0.002)
     raw = pydoppler_module._parse_dopout(workdir / "dop.out")
     # Values of the former Fortran solver for this configuration (27 iterations).
     assert diagnostics["fit_statistic"] == pytest.approx(0.2343095554889903, rel=1e-6)
@@ -135,11 +135,14 @@ def test_bundled_dataset_runs_full_pipeline_headless(tmp_path: Path):
     assert radius.flat[np.argmax(np.where(support, raw.im, -np.inf))] < 0.8 * raw.va
     assert np.nanmax(dopmap) == pytest.approx(1.0)  # display is a fraction of the peak
 
-    # The legacy log objective must raise its baseline here, and say so.
+    # The legacy log objective must raise its baseline here, and say so. The
+    # automatic alpha reproduces the historical 0.002 for these spectra.
     dop.ih = 0
+    dop.al0 = None
     with caplog_warning(dop) as messages:
         legacy = dop.Syncdop()
     assert legacy["baseline_raised"] == 1
+    assert legacy["alpha"] == pytest.approx(0.002, rel=0.1)
     assert any("raised the baseline" in message for message in messages)
 
 

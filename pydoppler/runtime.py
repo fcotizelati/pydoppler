@@ -189,9 +189,10 @@ DEFAULT_GAUSSIAN_ALPHA_STEPS = 25
 def resolved_schedule(dop, effective_iw):
     """Return (al0, nal, clim) with ``None`` defaults resolved for the mode.
 
-    ``al0=None`` is passed as 0, which the solver replaces by the legacy
-    weight 0.002 per unit of mean channel information: exactly 0.002 for
-    unweighted fits and the equivalent regularization for Gaussian fits.
+    ``al0=None`` is passed as 0, which the solver replaces by a weight that
+    gives the same regularization for any spectral sampling and window width:
+    about 0.002 for the bundled spectra in unweighted fits, and the equivalent
+    value in Gaussian fits.
     ``nal=None`` gives a single alpha for unweighted fits and a decreasing,
     bisection-refined schedule for Gaussian fits. ``clim=None`` means 1.
     """

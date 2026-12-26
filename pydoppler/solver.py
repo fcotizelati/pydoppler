@@ -31,6 +31,9 @@ MAX_HALF_WIDTH = 100
 # Exposure-quadrature samples per (smaller of map pixel, channel) of
 # radial-velocity travel; 3 keeps errors below ~0.05% of a pixel's peak response.
 QUADRATURE_DENSITY = 3.0
+# Automatic alpha times the map flux per spectrum, for unit likelihood scale.
+# It gives the historical alpha of 0.002 for the bundled U Gem spectra.
+AUTOMATIC_ENTROPY_WEIGHT = 0.8
 MAX_THREADS = 4
 # Array elements per projection work block; bounds the temporary memory.
 _BLOCK_ELEMENTS = 400_000
@@ -428,8 +431,8 @@ class Tomography:
         self._statistical_input(flux, sigma, precision, ranks, int(norm))
         # Supplied uncertainties imply Gaussian data.
         self.ih = 1 if self.iw >= 1 else int(ih)
-        # Unweighted objectives are scaled per spectral channel, so alpha does
-        # not depend on spectral sampling and keeps its historical meaning.
+        # Unweighted objectives are scaled per spectral channel, as in the original
+        # code. The entropy is not, so equivalent alphas scale as 1/nvp.
         self.likelihood_scale = 1.0 / self.nvp if self.iw == 0 else 1.0
         self.matrix = None
         self.objective = 0.0
@@ -875,17 +878,25 @@ class Tomography:
         self._log(f" time for geometry {time.perf_counter() - started:10.2f} s"
                   f"   nonzeros {self.matrix.nnz:12d}")
         dat = self.dat.ravel().copy()
+        nvalid = int(self.phase_valid.sum())
+        line_flux = float(self.dat[self.phase_valid].sum()) * nph / nvalid
         datb, vmb = self.baseline(dat)
         dat += datb
-        nvalid = int(self.phase_valid.sum())
         sdat = float(dat.reshape(nph, nvp)[self.phase_valid].sum()) * nph / nvalid
         self.set_weights()
-        # Automatic start: the legacy alpha 0.002 per unit channel information.
-        alpha_start = self.al0 if self.al0 > 0 else 0.002 * nvp * self.information
-        self._log(f" alpha start, information, baseline {alpha_start!r} "
-                  f"{self.information!r} {self.baseline_level!r}")
         # Flat initial map with the data's total flux.
         vmo = np.maximum(sdat / self.nol, vmb)
+        # The entropy is proportional to the map's flux, which grows with the
+        # number of channels and spectra. Dividing by it makes the automatic alpha
+        # give the same balance with the likelihood for any sampling or window
+        # width. The flux includes the requested baseline, not one that the legacy
+        # log objective raised.
+        requested = max(self.baseline_fraction, 1.0e-10) / self.baseline_level
+        map_flux = max(line_flux, 0.0) + requested * float(vmb.sum())
+        alpha_start = self.al0 if self.al0 > 0 else (
+            AUTOMATIC_ENTROPY_WEIGHT * nvp * self.information * nvalid / map_flux)
+        self._log(f" alpha start, information, baseline {alpha_start!r} "
+                  f"{self.information!r} {self.baseline_level!r}")
         out = self.alpha_schedule(dat, alpha_start, max(1, self.nal), vmo)
         converged = int(out["ier"] == 0 and np.isfinite(out["rr"]))
         status = dict(
