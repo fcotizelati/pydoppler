@@ -17,6 +17,9 @@ maintainers = [
   {name = "PyDoppler maintainers", email = "jvhs1@st-andrews.ac.uk"}
 ]
 classifiers = [
+  # "pydoppler" on PyPI is the original project; PyPI rejects uploads of packages
+  # with this classifier.
+  "Private :: Do Not Upload",
   "Development Status :: 4 - Beta",
   "Intended Audience :: Science/Research",
   "Programming Language :: Python :: 3",
