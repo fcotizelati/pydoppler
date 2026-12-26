@@ -108,6 +108,8 @@ def test_bundled_dataset_runs_full_pipeline_headless(tmp_path: Path):
     dop.nbins = 28
 
     dop.Foldspec()
+    # The Fortran results below predate the corrected phases of the last seven spectra.
+    dop.input_phase[21:] = [0.9269, 0.9614, 0.9959, 0.0304, 0.0648, 0.1027, 0.1372]
     dop.al0 = 0.002
     dop.Dopin(plot=False, continuum_band=[6500, 6537, 6591, 6620])
     diagnostics = dop.Syncdop()
