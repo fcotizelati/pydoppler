@@ -35,23 +35,28 @@ def main() -> None:
     dop.base_dir = workdir / 'ugem99'  # Directory with spectra and phase file
     dop.list = 'ugem0all.fas'  # Phase file: name, mid-exposure phase, exposure width
     dop.lam0 = 6562.8  # Rest wavelength in Angstrom
-    dop.delw = 35  # Rest-frame line-window half-width in Angstrom
+    dop.delw = 40  # Line-window half-width in Angstrom; the wings reach 40 A
+    dop.gama = 34.0  # Systemic velocity in km/s, removed before inversion
     dop.overs = 0.3  # Map pixels per axis / spectral velocity-channel count
-    dop.gama = 36.0  # Systemic redshift in km/s, removed before inversion
-    dop.nbins = 28  # Diagnostic phase bins; the inversion uses all exposures
+    dop.nbins = 28  # Phase bins of the plots; the inversion uses single exposures
+
+    # Choices for the fit; the README explains each of them
+    dop.iw = 1  # Weight by the noise, estimated here from the continuum
+    dop.pb0, dop.pb1 = 0.95, 1.10  # Leave out the partial eclipse
+    dop.norm = 1  # Scale the spectra to equal line flux ...
+    dop.conditional_normalization = True  # ... and treat these factors as exact
+    dop.clim = 1.2  # Target RMS of the standardized residuals
 
     # Read in the individual spectra and orbital phase information
     dop.Foldspec()
 
-    # Subtract the continuum and resample onto a common velocity grid.
-    # The phase file's third column holds each exposure width (600 s =
-    # 0.0393 cycles, Echevarria et al. 2007), so use it instead of delta_phase.
-    # The bundled spectra have no uncertainties, so this fit is unweighted
-    # (iw=0); see the README for a noise-weighted fit.
+    # Subtract the continuum and resample onto a common velocity grid. The
+    # continuum windows leave out the line wings, and the exposure widths come
+    # from the third column of the phase file.
     dop.Dopin(
-        continuum_band=[6500, 6537, 6591, 6620],
+        continuum_band=[6470, 6523, 6604, 6660],
         plot_median=False,
-        poly_degree=2,
+        poly_degree=3,
         use_list_dpha=True,
         show=False,
     )
@@ -76,7 +81,7 @@ def main() -> None:
     m1 = 1.2  # Solar masses
     porb = 0.1769061911  # Days
 
-    pydoppler.stream(qm, k1, porb, m1, inc)
+    pydoppler.stream(qm, k1, porb, m1, inc, colors='dodgerblue')
 
     # Compare input and reconstructed trails on one common flux scale.
     # Visual agreement alone is not a significance or uncertainty estimate;

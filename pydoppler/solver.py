@@ -29,7 +29,7 @@ PI2 = 8.0 * np.arctan(1.0)
 TINY = np.finfo(float).tiny
 MAX_HALF_WIDTH = 100
 # Exposure-quadrature samples per (smaller of map pixel, channel) of
-# radial-velocity travel; 3 keeps errors below ~0.05% of a pixel's peak response.
+# radial-velocity travel; 3 keeps errors below ~1% of a pixel's peak response.
 QUADRATURE_DENSITY = 3.0
 # Automatic alpha times the map flux per spectrum, for unit likelihood scale.
 # It gives the historical alpha of 0.002 for the bundled U Gem spectra.

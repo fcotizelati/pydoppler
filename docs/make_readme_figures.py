@@ -45,7 +45,11 @@ def main():
         os.chdir(tmp)
         try:
             sample_script.main()
-            run_output = sha256(Path(tmp) / "pydoppler-workdir" / "dop.out")
+            # dop.out names the phase file; leave out the temporary directory so
+            # that repeated runs give the same hash.
+            output = Path("pydoppler-workdir", "dop.out").read_text()
+            run_output = hashlib.sha256(
+                output.replace(str(Path.cwd()), "").encode()).hexdigest()
         finally:
             os.chdir(cwd)
     outputs = {}
