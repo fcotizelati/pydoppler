@@ -426,7 +426,7 @@ class spruit:
         self.phase_subsamples = 0  # 0 selects adaptive exposure quadrature
         self.baseline_fraction = 0.1
         self.covariance_mode = "full"
-        self.covariance_rcond = 1e-10
+        self.covariance_rcond = 1e-4  # smallest eigenvalue kept, relative to the largest
         self.covariance_ranks = None
         self.map_size = None  # otherwise use overs times the spectral channel count
         self.threads = None  # solver threads; None: up to four

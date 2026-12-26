@@ -19,7 +19,7 @@ from . import solver
 from .solver import phase_mask  # noqa: F401  (part of this module's interface)
 
 
-def covariance_modes(covariance, rcond=1e-10):
+def covariance_modes(covariance, rcond=1e-4):
     """Eigenmodes of a covariance, evaluated in scale-independent units.
 
     Null modes from interpolation/continuum subtraction carry no independent
