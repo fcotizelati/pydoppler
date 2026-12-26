@@ -42,7 +42,7 @@ def main() -> None:
 
     # Choices for the fit; the README explains each of them
     dop.iw = 1  # Weight by the noise, estimated here from the continuum
-    dop.pb0, dop.pb1 = 0.95, 1.10  # Leave out the partial eclipse
+    dop.pb0, dop.pb1 = 0.95, 1.05  # Leave out the partial eclipse
     dop.norm = 1  # Scale the spectra to equal line flux ...
     dop.conditional_normalization = True  # ... and treat these factors as exact
     dop.clim = 1.2  # Target RMS of the standardized residuals

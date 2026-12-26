@@ -1,16 +1,16 @@
 {
   "generator": "docs/make_readme_figures.py (sample_script.main(), Agg backend)",
-  "run_output_sha256": "1fcaa7287812657a6ff3fee86c51c52b7ba3422e169402e7a9ae682a8f3a44b1",
+  "run_output_sha256": "2821315ff8249193b934e8f9cdbf07bc7441c86128b2981f200ef97a4ff126bd",
   "sources": {
-    "sample_script.py": "bf8cfa9540be658f6795cf4651a669afa26fba773087f92ec0871ee6b1d2303a",
+    "sample_script.py": "3c185ad51e6e97d945074a9bcb1615f37c905a62800b15b6d5c8abe38531f629",
     "pydoppler/pydoppler.py": "4f3e5ae2e154f2a9b9019c26abb82aee20aabac9f28a0f07a74ee4204f6eb338",
     "pydoppler/preprocessing.py": "62e45e4e59ccefbdbc317c818e442527c7a0c98497bb79014977f80056ad0c4d",
     "pydoppler/runtime.py": "f116772ed58e7c2577b5d6cfcd9fae231954383747ed405e01ee6a30e050bbac",
     "pydoppler/solver.py": "881cc74683cbdc253a04ccbf624bc8f18c198808fab089d8b2e02c016d9b61b7"
   },
   "outputs": {
-    "docs/readme_images/Trail.svg": "4bfe803a0317ee3af8328f757bae1b4881af38c51eab37ff17c19ea26ec570c4",
-    "docs/readme_images/Doppler_Map.svg": "30243455bdf8c98528a8d6802a4726c05b779dfc5e9ada2ce320259b65d114aa",
-    "docs/readme_images/Reconstruction.svg": "b5c277ad551b0be72bbe36b1ac96fc564a9c224db1e1cdb9cc8316b3e9d9b923"
+    "docs/readme_images/Trail.svg": "d51bac9548b323574e7f8f0bd3c913ba13b468aeac78c2c82a9f05c371bc773a",
+    "docs/readme_images/Doppler_Map.svg": "0e34c7e75effa5fbfbe101effd734f3c2677a5aca59c35838983f1d0806986fe",
+    "docs/readme_images/Reconstruction.svg": "2ad27fa4e3d8bcfdaff1a806ce379e42c9be117fa06f0e0aa3c71979449c6850"
   }
 }

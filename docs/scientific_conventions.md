@@ -376,39 +376,36 @@ outside this pipeline's scope.
 
 **Phases and exposures.** The spectra are those of Echevarria et al. (2007). The
 first 21 are single 600 s exposures (0.0393 cycles). Files 4025 to 4031 combine
-two exposures each, with an effective width of 900 s (0.0589 cycles). The phase
-file of earlier versions listed them as consecutive 600 s exposures, with phases
-wrong by 0.02 to 0.19 cycles. They now follow Table 1 of the paper; the wing
-velocities measured from the files agree with that table. One date in the table
-is misprinted (HJD 51193.88306 should read 51193.89306). All the bundled phases
-are later than those of Table 1 by 0.033 cycles, except for three spectra
-(0.028, 0.041 and 0.049). This rotates the map by 12 degrees relative to the
-published one.
+two exposures each, with an effective width of 900 s (0.0589 cycles). The phases
+are computed from the mid-exposure times in Table 1 of the paper and its
+ephemeris, HJD 2437638.82566 + 0.1769061911 E, and agree with the two-decimal
+phases printed there. One time in the table is misprinted (HJD 51193.88306
+should read 51193.89306).
 
-The origin of the offset is not recorded, but two effects together reproduce it:
-the older zero point of Marsh et al. (HJD 2437638.82325 instead of
-2437638.82566), which adds 0.0136 cycles, and half of a 600 s exposure, which
-adds 0.0196. Their sum is 0.0333, against a measured median of 0.0330. The paper
-gives the times of Table 1 as mid-exposure, so the half exposure would have been
-added once too often. A heliocentric correction applied twice would give 0.0321,
-which fits less well. This is an inference from the numbers, so the bundled
-phases are unchanged. To use the phases of Table 1, subtract 0.033.
+**Phases of earlier versions.** Until December 2026 the phases of the first 21
+spectra were later by 0.033 cycles, except for three spectra (0.028, 0.041 and
+0.049), which rotated the map by about 12 degrees. The origin is not recorded,
+but two effects together reproduce it: the older zero point of Marsh et al.
+(HJD 2437638.82325), which adds 0.0136 cycles, and half of a 600 s exposure,
+which adds 0.0196. Their sum is 0.0333, against a measured median of 0.0330. The
+last seven spectra were listed as consecutive 600 s exposures, with phases wrong
+by a further 0.02 to 0.19 cycles.
 
 **Settings.** The windows 6470-6523 and 6604-6660 Angstrom avoid the line wings,
 which reach about 40 Angstrom from the line centre; windows that include them
-remove line flux. The fit leaves out phases 0.95 to 1.10, where the partial
-eclipse distorts the profiles. Six pairs of spectra have nearly the same phase
-one orbit apart, and their line fluxes differ by 8 to 26%. A stationary map
-cannot reproduce that, so the fit uses `norm=1`.
+remove line flux. The fit leaves out phases 0.95 to 1.05, where the partial
+eclipse distorts the profiles, as the paper does. Six pairs of spectra one orbit
+apart have phases within 0.03 cycles, and their line fluxes differ by 8 to 26%.
+A stationary map cannot reproduce that, so the fit uses `norm=1`.
 
 **Results.** The unweighted quick start converges at alpha 0.0018 with a
 relative RMS of 0.225. The weighted tutorial fit (166 x 166 map) reaches
-`clim=1.2` at alpha 17.5. The [README](../README.md#choosing-the-regularization)
+`clim=1.2` at alpha 14.1. The [README](../README.md#choosing-the-regularization)
 lists the alpha of lower targets and the RMS of spectra that were left out of
 the fit. That is a five-fold cross-validation at (nearly) the same alpha. The
-predicted RMS is lowest at alpha 17.5, with 1.29. It rises to 1.33 at alpha 70
-and to 1.45 at alpha 0.087, where the fit reaches a target of 1.0. Without
-`norm=1` the statistic levels off at 1.03.
+predicted RMS is lowest at alpha 14.1, with 1.29. It rises to 1.34 at alpha 70
+and to 1.43 at alpha 0.080, where the fit reaches a target of 1.0. Without
+`norm=1` the fit does not reach 1.0: the optimizer stops converging at 1.04.
 
 The excess above 1 comes from the line. At `clim=1.2` the residuals are 1.1
 times the estimated noise in channels without line emission, and 1.9 times

@@ -93,6 +93,19 @@ def test_foldspec_uses_common_overlap_for_bundled_dataset(tmp_path: Path):
     assert dop.trsp.shape[1] == dop.wave[0].size
 
 
+def test_bundled_phases_follow_the_published_times():
+    # Mid-exposure HJD - 2451193 from Table 1 of Echevarria et al. (2007), with the
+    # misprint of the 22nd time (.88306) corrected, and the ephemeris of its Section 4.
+    times = np.array([
+        .67651, .68697, .69679, .70723, .71744, .72726, .73581, .74700, .75691, .76743,
+        .77738, .78900, .80174, .81211, .82196, .83176, .84175, .85156, .86133, .87101,
+        .88116, .89306, .90530, .91751, .93029, .94259, .95483, .95955])
+    expected = (2451193 - 2437638.82566 + times) / 0.1769061911
+    path = Path(pydoppler.__file__).parent / "test_data" / "ugem99" / "ugem0all.fas"
+    phases = np.loadtxt(path, usecols=1)
+    assert np.abs((phases - expected + 0.5) % 1 - 0.5).max() < 1e-4
+
+
 def test_bundled_dataset_runs_full_pipeline_headless(tmp_path: Path):
     workdir = tmp_path / "workdir"
     pydoppler.copy_test_data(workdir)
@@ -108,8 +121,13 @@ def test_bundled_dataset_runs_full_pipeline_headless(tmp_path: Path):
     dop.nbins = 28
 
     dop.Foldspec()
-    # The Fortran results below predate the corrected phases of the last seven spectra.
-    dop.input_phase[21:] = [0.9269, 0.9614, 0.9959, 0.0304, 0.0648, 0.1027, 0.1372]
+    # The Fortran results below were computed with the phases of earlier versions.
+    dop.input_phase[:] = [
+        0.7150, 0.7794, 0.8348, 0.8942, 0.9518, 0.0072, 0.0632,
+        0.1186, 0.1745, 0.2344, 0.2904, 0.3724, 0.4283, 0.4866,
+        0.5425, 0.5979, 0.6544, 0.7098, 0.7652, 0.8195, 0.8772,
+        0.9269, 0.9614, 0.9959, 0.0304, 0.0648, 0.1027, 0.1372,
+    ]
     dop.al0 = 0.002
     dop.Dopin(plot=False, continuum_band=[6500, 6537, 6591, 6620])
     diagnostics = dop.Syncdop()

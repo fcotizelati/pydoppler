@@ -92,8 +92,8 @@ Use a [noise-weighted fit](#tutorial-u-gem) for scientific work. The script
 **Phase file.** One line per spectrum: `file_name phase [exposure_width]`.
 
 ```text
-txhugem4004  0.7150 0.03930
-txhugem4005  0.7794 0.03930
+txhugem4004  0.6873 0.03930
+txhugem4005  0.7464 0.03930
 ```
 
 - Phases are in orbital cycles at **mid-exposure**. Phase zero is the donor's inferior conjunction.
@@ -110,8 +110,8 @@ kindly provided by J. Echevarria and published in
 [Echevarria et al. 2007, AJ, 134, 262](https://ui.adsabs.harvard.edu/abs/2007AJ....134..262E/abstract).
 
 - The first 21 are single exposures of 600 s (0.0393 cycles). The last seven combine two exposures each, with an effective width of 900 s (0.0589 cycles).
-- The bundled phases are about 0.033 cycles later than those in Table 1 of the paper, [probably because of a different zero point and an extra half exposure](docs/scientific_conventions.md#the-bundled-u-gem-example). This rotates the map by 12° compared with the published one.
-- Copies made before December 2026 have wrong phases for the last seven spectra. Replace them with `pydoppler.copy_test_data(workdir, overwrite=True)`.
+- The phases follow the times in Table 1 of the paper and its ephemeris, HJD 2437638.82566 + 0.1769061911 E.
+- Copies made before December 2026 have different phases, which [rotate the map by about 12°](docs/scientific_conventions.md#the-bundled-u-gem-example); those of the last seven spectra are also wrong relative to the others. Replace them with `pydoppler.copy_test_data(workdir, overwrite=True)`.
 
 Run the steps below in order, in one session.
 
@@ -141,14 +141,14 @@ dop.Foldspec()
 
 ```python
 dop.iw = 1                            # weight by the noise
-dop.pb0, dop.pb1 = 0.95, 1.10         # leave out the eclipse
+dop.pb0, dop.pb1 = 0.95, 1.05         # leave out the eclipse
 dop.norm = 1                          # scale the spectra to equal line flux
 dop.conditional_normalization = True  # treat the scale factors as exact
 dop.clim = 1.2                        # target RMS of the residuals, in noise units
 ```
 
 - **Noise:** set `iw` before calling `Dopin()`. These files have no error column, so the noise of each spectrum is estimated from its continuum.
-- **Eclipse:** the disc is partially eclipsed near phase zero. A map of steady emission cannot describe that, and these spectra fit worst.
+- **Eclipse:** the disc is partially eclipsed near phase zero. A map of steady emission cannot describe that. The paper leaves out the same phases.
 - **Line flux:** spectra taken one orbit apart at the same phase differ in line flux by up to 26%, which a steady map cannot describe either.
 - **Target RMS:** see [Choosing the regularization](#choosing-the-regularization).
 
@@ -177,7 +177,7 @@ explains the consequences.
 
 ```python
 fit = dop.Syncdop()
-print(fit["fit_statistic"], fit["alpha"])   # about 1.199 and 17.5
+print(fit["fit_statistic"], fit["alpha"])   # about 1.195 and 14.1
 ```
 
 A run succeeds only if the optimizer converged and the RMS reached `clim`.
@@ -240,13 +240,13 @@ to predict the others.
 
 | `clim` | `alpha` | RMS of the predicted spectra |
 |---|---|---|
-| 1.2 | 17.5 | **1.29** |
-| 1.15 | 5.3 | 1.30 |
-| 1.1 | 1.4 | 1.35 |
-| 1.05 | 0.33 | 1.40 |
-| 1.0 | 0.087 | 1.45 |
+| 1.2 | 14.1 | **1.29** |
+| 1.15 | 4.3 | 1.30 |
+| 1.1 | 1.1 | 1.34 |
+| 1.05 | 0.30 | 1.39 |
+| 1.0 | 0.080 | 1.43 |
 
-Smoother maps also predict worse (1.33 at `alpha` = 70), so the tutorial uses
+Smoother maps also predict worse (1.34 at `alpha` = 70), so the tutorial uses
 `clim=1.2`. For your own data, compare the maps at a few targets and trust only
 the features that they share:
 
